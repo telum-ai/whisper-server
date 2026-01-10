@@ -18,7 +18,22 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="NB-Whisper Transcription API",
-    description="API for transcribing Norwegian audio using NB-Whisper-Large model",
+    description="""
+    API for transcribing Norwegian audio using NB-Whisper-Large model.
+    
+    ## Endpoints
+    
+    ### Batch Transcription
+    - **POST /transcribe** - Upload an audio file and get complete transcription
+    
+    ### Real-time Streaming (WebSocket)
+    - **WS /transcribe-stream** - Stream audio and receive real-time transcription
+      - Connect to: `ws://your-host/transcribe-stream?language=no&task=transcribe`
+      - Send: Raw audio bytes (16-bit PCM, mono, 16kHz)
+      - Receive: JSON messages with incremental transcription results
+      - End: Send text message "END" to signal completion
+      - See /docs/streaming for detailed documentation
+    """,
     version="1.0.0"
 )
 
@@ -40,7 +55,7 @@ def get_asr_pipeline():
     return asr_pipeline
 
 
-@app.get("/")
+@app.get("/", tags=["Health"])
 async def root():
     """Health check endpoint."""
     return {
@@ -50,20 +65,132 @@ async def root():
     }
 
 
-@app.get("/health")
+@app.get("/health", tags=["Health"])
 async def health():
     """Health check endpoint for Railway."""
     return {"status": "healthy"}
 
 
-@app.post("/transcribe")
+@app.get("/docs/streaming", tags=["Documentation"])
+async def streaming_docs():
+    """
+    Documentation for the WebSocket streaming endpoint.
+    
+    ## WebSocket Endpoint: /transcribe-stream
+    
+    ### Connection
+    Connect to: `ws://your-host/transcribe-stream?language=no&task=transcribe`
+    
+    ### Query Parameters
+    - `language` (optional): Language code - `no` (Bokmål, default), `nn` (Nynorsk), or `en` (English)
+    - `task` (optional): Task type - `transcribe` (default)
+    
+    ### Protocol
+    1. Client connects via WebSocket
+    2. Client sends raw audio bytes (16-bit PCM, mono, 16kHz sampling rate)
+    3. Server processes audio in 3-second chunks
+    4. Server sends JSON messages with transcription results
+    5. Client sends text message "END" when finished
+    6. Server sends final results and completion message
+    
+    ### Message Format (Server → Client)
+    ```json
+    {
+        "text": "transcribed text segment",
+        "start": 0.0,
+        "end": 3.0,
+        "is_final": false
+    }
+    ```
+    
+    ### Example using Python
+    ```python
+    import asyncio
+    import websockets
+    import json
+    
+    async def stream_audio():
+        uri = "ws://localhost:8000/transcribe-stream?language=no"
+        async with websockets.connect(uri) as websocket:
+            # Send audio chunks (16-bit PCM, 16kHz mono)
+            for chunk in audio_chunks:
+                await websocket.send(chunk)
+                response = await websocket.recv()
+                data = json.loads(response)
+                print(f"{data['text']}")
+            
+            # Signal end
+            await websocket.send("END")
+    ```
+    
+    ### Example using JavaScript
+    ```javascript
+    const ws = new WebSocket('ws://localhost:8000/transcribe-stream?language=no');
+    
+    ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        console.log(`[${data.start}s - ${data.end}s]: ${data.text}`);
+    };
+    
+    // Send audio chunks
+    mediaRecorder.ondataavailable = (event) => {
+        ws.send(event.data);
+    };
+    
+    // When done
+    ws.send("END");
+    ```
+    
+    ### Test Client
+    Use the provided test client:
+    ```bash
+    python test_streaming.py audio.mp3
+    ```
+    """
+    return {
+        "endpoint": "/transcribe-stream",
+        "protocol": "WebSocket",
+        "audio_format": {
+            "encoding": "16-bit PCM",
+            "channels": 1,
+            "sample_rate": 16000
+        },
+        "query_parameters": {
+            "language": {
+                "type": "string",
+                "default": "no",
+                "options": ["no", "nn", "en"]
+            },
+            "task": {
+                "type": "string",
+                "default": "transcribe",
+                "options": ["transcribe"]
+            }
+        },
+        "response_format": {
+            "text": "string - transcribed text segment",
+            "start": "float - start time in seconds",
+            "end": "float - end time in seconds",
+            "is_final": "boolean - whether this is the final segment"
+        },
+        "control_messages": {
+            "end_of_stream": "Send text message 'END' to signal completion"
+        },
+        "example_urls": {
+            "local": "ws://localhost:8000/transcribe-stream?language=no",
+            "production": "ws://your-domain.com/transcribe-stream?language=no"
+        }
+    }
+
+
+@app.post("/transcribe", tags=["Transcription"])
 async def transcribe(
     file: UploadFile = File(...),
     language: str = "no",
     task: str = "transcribe"
 ):
     """
-    Transcribe an audio file.
+    Transcribe an audio file (batch processing).
     
     Args:
         file: Audio file (mp3, wav, m4a, etc.)
