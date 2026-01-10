@@ -6,4 +6,6 @@ torchaudio==2.8.0
 python-multipart==0.0.6
 ffmpeg-python==0.2.0
 numpy==1.26.3
+# For streaming support
+librosa==0.10.1
 

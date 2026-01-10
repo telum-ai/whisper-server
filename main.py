@@ -1,13 +1,16 @@
 """
 Minimal FastAPI server for Norwegian Whisper transcription.
 Accepts audio files and returns transcribed text.
+Supports both batch and streaming transcription.
 """
-from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi import FastAPI, File, UploadFile, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from transformers import pipeline
 import tempfile
 import os
 import logging
+import json
+from streaming import AudioStreamProcessor
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -114,6 +117,103 @@ async def transcribe(
                 os.unlink(tmp_file_path)
             except Exception as e:
                 logger.warning(f"Failed to delete temporary file: {str(e)}")
+
+
+@app.websocket("/transcribe-stream")
+async def transcribe_stream(websocket: WebSocket):
+    """
+    WebSocket endpoint for streaming transcription.
+    
+    Protocol:
+        Client sends: Raw audio bytes (16-bit PCM, mono, 16kHz)
+        Server sends: JSON messages with transcription results
+        
+    Message format:
+        {
+            "text": "transcribed text segment",
+            "start": 0.0,
+            "end": 2.5,
+            "is_final": false
+        }
+    
+    To finish: Client sends text message "END" to signal end of audio stream
+    """
+    await websocket.accept()
+    logger.info(f"WebSocket connection established: {websocket.client}")
+    
+    # Get optional parameters from query string
+    language = websocket.query_params.get("language", "no")
+    task = websocket.query_params.get("task", "transcribe")
+    
+    # Get the ASR pipeline
+    asr = get_asr_pipeline()
+    
+    # Create stream processor
+    processor = AudioStreamProcessor(
+        asr_pipeline=asr,
+        language=language,
+        task=task,
+        chunk_length_s=30.0,
+        min_chunk_length_s=3.0  # Process every 3 seconds
+    )
+    
+    try:
+        logger.info(f"Starting streaming transcription: language={language}, task={task}")
+        
+        while True:
+            # Receive data from client
+            data = await websocket.receive()
+            
+            # Check if it's a text message (control message)
+            if "text" in data:
+                message = data["text"]
+                logger.info(f"Received control message: {message}")
+                
+                if message == "END":
+                    # Process remaining audio
+                    final_result = processor.finish()
+                    if final_result:
+                        await websocket.send_json(final_result)
+                    
+                    # Send completion message
+                    await websocket.send_json({
+                        "status": "completed",
+                        "message": "Transcription completed"
+                    })
+                    break
+            
+            # Check if it's binary audio data
+            elif "bytes" in data:
+                audio_bytes = data["bytes"]
+                logger.debug(f"Received {len(audio_bytes)} bytes of audio")
+                
+                # Add to processor buffer
+                processor.add_audio_chunk(audio_bytes)
+                
+                # Process if enough audio accumulated
+                result = processor.process_chunk()
+                
+                if result:
+                    logger.info(f"Transcription: {result['text']}")
+                    await websocket.send_json(result)
+            
+    except WebSocketDisconnect:
+        logger.info(f"WebSocket disconnected: {websocket.client}")
+    except Exception as e:
+        logger.error(f"Error in streaming transcription: {e}", exc_info=True)
+        try:
+            await websocket.send_json({
+                "error": str(e),
+                "status": "error"
+            })
+        except:
+            pass
+    finally:
+        try:
+            await websocket.close()
+        except:
+            pass
+        logger.info("WebSocket connection closed")
 
 
 if __name__ == "__main__":

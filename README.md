@@ -5,6 +5,7 @@ Minimal FastAPI server for transcribing Norwegian audio using the [NbAiLab/nb-wh
 ## Features
 
 - 🎙️ Transcribe Norwegian audio files (mp3, wav, m4a, etc.)
+- ⚡ **Real-time streaming transcription** via WebSocket
 - 🚀 FastAPI for high performance
 - 🐳 Docker containerized
 - ☁️ Railway deployment ready
@@ -16,12 +17,79 @@ Minimal FastAPI server for transcribing Norwegian audio using the [NbAiLab/nb-wh
 Health check endpoint returning service status.
 
 ### `POST /transcribe`
-Transcribe an audio file.
+Transcribe an audio file (batch processing).
 
 **Parameters:**
 - `file` (required): Audio file to transcribe
 - `language` (optional): Language code - `no` (Bokmål, default), `nn` (Nynorsk), or `en` (English)
 - `task` (optional): Task type - `transcribe` (default)
+
+**Example using curl:**
+```bash
+curl -X POST "http://localhost:8000/transcribe" \
+  -F "file=@audio.mp3" \
+  -F "language=no"
+```
+
+**Example using Python:**
+```python
+import requests
+
+with open("audio.mp3", "rb") as f:
+    response = requests.post(
+        "http://localhost:8000/transcribe",
+        files={"file": f},
+        data={"language": "no"}
+    )
+    print(response.json()["text"])
+```
+
+**Response:**
+```json
+{
+  "text": "Transcribed text here...",
+  "language": "no",
+  "task": "transcribe"
+}
+```
+
+### `WebSocket /transcribe-stream`
+**NEW:** Real-time streaming transcription endpoint.
+
+Accepts continuous audio streams and returns incremental transcription results in real-time.
+
+**Query Parameters:**
+- `language` (optional): Language code - `no` (Bokmål, default), `nn` (Nynorsk), or `en` (English)
+- `task` (optional): Task type - `transcribe` (default)
+
+**Protocol:**
+- Client sends: Raw audio bytes (16-bit PCM, mono, 16kHz)
+- Server sends: JSON messages with transcription segments
+- Client sends text "END" to signal end of stream
+
+**Response Format:**
+```json
+{
+  "text": "transcribed text segment",
+  "start": 0.0,
+  "end": 3.0,
+  "is_final": false
+}
+```
+
+**Test using the provided client:**
+```bash
+python test_streaming.py audio.mp3
+python test_streaming.py audio.wav ws://localhost:8000 no
+```
+
+**Benefits:**
+- ⚡ **Real-time results**: Transcriptions appear as audio is received
+- 📊 **Sequential output**: Chunks arrive in order (no out-of-order results)
+- ⏱️ **Reduced latency**: See results before recording finishes
+- 🔄 **Streaming protocol**: Efficient for long audio streams
+
+## Local Development
 
 **Example using curl:**
 ```bash
