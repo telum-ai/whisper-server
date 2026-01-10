@@ -15,6 +15,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application code
 COPY main.py .
+COPY streaming.py .
 
 # Expose port (Railway will set PORT env var)
 EXPOSE 8000
